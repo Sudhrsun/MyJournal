@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nike Time Block App</title>
+    <!-- Load Tailwind CSS from CDN for styling --><script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load React and ReactDOM from CDN --><script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <!-- Configure Tailwind for Inter font and other defaults --><style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body { font-family: 'Inter', sans-serif; background-color: #f3f4f6; } /* Light gray background */
+        /* Removed custom glossy style */
+    </style>
+</head>
+<body class="min-h-screen p-4 sm:p-8 flex flex-col">
+
+    <div id="root" class="flex-grow"></div>
+
+    <script type="text/babel">
+        const { useState, useCallback, useMemo } = React;
+
+        // Utility function to format milliseconds (Date object time) into HH:MM:SS
+        const formatTime = (ms) => {
+            const date = new Date(ms);
+            const pad = (n) => String(n).padStart(2, '0');
+            return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+        };
+
+        // Utility function to safely parse HH:MM:SS string into a Date object
+        const parseTimeInput = (timeString) => {
+            const parts = timeString.split(':').map(p => parseInt(p.trim(), 10));
+            if (parts.length < 2 || parts.length > 3 || parts.some(isNaN)) return null;
+
+            const [h, m, s = 0] = parts;
+            if (h < 0 || h > 23 || m < 0 || m > 59 || s < 0 || s > 59) return null;
+
+            const date = new Date();
+            date.setHours(h, m, s, 0);
+
+            return date;
+        };
+
+        const JournalBlockGenerator = () => {
+            // Removed 'mode' state
+            const [endTime, setEndTime] = useState('17:00:00');
+            const [totalMinutes, setTotalMinutes] = useState('120');
+            const [blockLength, setBlockLength] = useState('15');
+            const [blocks, setBlocks] = useState([]);
+            const [error, setError] = useState('');
+            const [message, setMessage] = useState('');
+
+            // Core logic to generate the time blocks
+            const generateBlocks = useCallback(() => {
+                setMessage('');
+                setError('');
+                setBlocks([]);
+
+                // 1. Input Validation and Parsing
+                const endDateTime = parseTimeInput(endTime);
+                const totalDuration = parseFloat(totalMinutes);
+                const blockDuration = parseFloat(blockLength);
+
+                if (!endDateTime) {
+                    setError('Invalid End Time format. Use HH:MM:SS (e.g., 17:00:00).');
+                    return;
+                }
+                if (isNaN(totalDuration) || totalDuration <= 0) {
+                    setError('Total Minutes must be a positive number.');
+                    return;
+                }
+                if (isNaN(blockDuration) || blockDuration <= 0) {
+                    setError('Block Length must be a positive number.');
+                    return;
+                }
+
+                if (totalDuration < 1) {
+                     setError('Total duration must be at least 1 minute.');
+                     return;
+                }
+
+                // 2. Setup constants (Always Continuous)
+                const TOTAL_DURATION_MS = totalDuration * 60 * 1000;
+                const BLOCK_DURATION_MS = blockDuration * 60 * 1000;
+                
+                const startTimeMs = endDateTime.getTime() - TOTAL_DURATION_MS;
+                let currentBlockEndMs = endDateTime.getTime();
+
+                const generatedBlocks = [];
+                let blockCount = 1;
+
+                // 3. Backward Iteration (Simplified for Continuous)
+                while (currentBlockEndMs > startTimeMs) {
+                    const blockEndMs = currentBlockEndMs; // Continuous mode: end of previous block is start of current
+                    let blockStartMs = blockEndMs - BLOCK_DURATION_MS;
+                    const actualBlockStartMs = Math.max(blockStartMs, startTimeMs);
+
+                    if (blockEndMs > actualBlockStartMs) {
+                         generatedBlocks.unshift({
+                            number: blockCount++,
+                            start: actualBlockStartMs,
+                            end: blockEndMs,
+                        });
+                    }
+
+                    currentBlockEndMs = actualBlockStartMs;
+
+                    if (currentBlockEndMs === startTimeMs) break;
+                }
+
+                setBlocks(generatedBlocks);
+            }, [endTime, totalMinutes, blockLength]); // Removed 'mode' dependency
+
+
+            // Generate output text for Copy/Download
+            const blockTextOutput = useMemo(() => {
+                if (blocks.length === 0) return '';
+                const header = `--- Time Blocks ---\nEnd Time: ${endTime}\nTotal Duration: ${totalMinutes} min\nBlock Length: ${blockLength} min\nMode: Continuous\n\n`;
+                const blockList = blocks.map(b =>
+                    `${b.number}. ${formatTime(b.start)} – ${formatTime(b.end)}`
+                ).join('\n');
+                return header + blockList;
+            }, [blocks, endTime, totalMinutes, blockLength]);
+
+
+            // Handler for Copy/Download buttons
+            const handleCopy = () => {
+                if (blocks.length === 0) {
+                    setMessage('No blocks to copy.');
+                    return;
+                }
+                // Use execCommand for broader compatibility in iframe environments
+                const tempTextarea = document.createElement('textarea');
+                tempTextarea.value = blockTextOutput;
+                document.body.appendChild(tempTextarea);
+                tempTextarea.select();
+                try {
+                    document.execCommand('copy');
+                    setMessage('Blocks copied to clipboard!');
+                } catch (err) {
+                    setMessage('Failed to copy. Please copy manually.');
+                }
+                document.body.removeChild(tempTextarea);
+                setTimeout(() => setMessage(''), 3000);
+            };
+
+            const handleDownload = () => {
+                if (blocks.length === 0) {
+                    setMessage('No blocks to download.');
+                    return;
+                }
+                const blob = new Blob([blockTextOutput], { type: 'text/plain;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'time_blocks.txt';
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+                setMessage('File downloaded!');
+                setTimeout(() => setMessage(''), 3000);
+            };
+
+            // --- NIKE UI CLASSES ---
+            const containerClasses = "max-w-4xl mx-auto bg-white p-6 sm:p-10 rounded-xl shadow-2xl";
+            const inputClasses = "w-full p-3 bg-gray-50 border border-gray-300 rounded-lg focus:ring-black focus:border-black transition duration-300 ease-in-out";
+            const labelClasses = "block text-sm font-medium text-gray-700 mb-1";
+            
+            // Primary Button: Bold Black, White Text (Classic Nike Contrast)
+            const buttonPrimaryClasses = "w-full sm:w-auto px-12 py-3 bg-black text-white font-bold uppercase tracking-wider rounded-lg shadow-xl hover:bg-gray-800 active:bg-gray-900 focus:outline-none focus:ring-4 focus:ring-black/50 transition duration-150 ease-in-out transform hover:scale-[1.01] active:scale-[0.99]";
+            
+            // Secondary Button: White background, Black text (Inverted/Subtle)
+            const buttonSecondaryClasses = "w-full sm:w-auto px-8 py-3 bg-white text-black border border-gray-300 font-semibold rounded-lg shadow-md hover:bg-gray-100 active:bg-gray-200 focus:outline-none focus:ring-4 focus:ring-gray-300 transition duration-150 ease-in-out transform hover:scale-[1.01] active:scale-[0.99]";
+            
+            const outputAreaClasses = "bg-gray-50 border border-gray-300 rounded-lg p-4 h-64 overflow-y-auto text-sm";
+            // --- END NIKE UI CLASSES ---
+
+            return (
+                <div className={containerClasses}>
+                    <div className="flex justify-center mb-6">
+                        <img
+                            src="https://upload.wikimedia.org/wikipedia/commons/a/a6/Logo_NIKE.svg"
+                            alt="Nike Logo"
+                            className="h-12 w-auto"
+                        />
+                    </div>
+                    
+                    <div className="h-4"></div> 
+
+                    {/* Updated grid to 3 columns, removed Mode Selector */}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8"> 
+                        {/* End Time Input */}
+                        <div>
+                            <label htmlFor="endTime" className={labelClasses}>End Time (HH:MM:SS)</label>
+                            <input
+                                id="endTime"
+                                type="text"
+                                className={inputClasses}
+                                value={endTime}
+                                onChange={(e) => setEndTime(e.target.value.trim())}
+                                placeholder="e.g., 17:00:00"
+                            />
+                        </div>
+
+                        {/* Total Minutes Input */}
+                        <div>
+                            <label htmlFor="totalMinutes" className={labelClasses}>Total Minutes (Duration)</label>
+                            <input
+                                id="totalMinutes"
+                                type="number"
+                                className={inputClasses}
+                                value={totalMinutes}
+                                onChange={(e) => setTotalMinutes(e.target.value)}
+                                min="1"
+                                placeholder="e.g., 120"
+                            />
+                        </div>
+
+                        {/* Block Length Input */}
+                        <div>
+                            <label htmlFor="blockLength" className={labelClasses}>Block Length (min)</label>
+                            <input
+                                id="blockLength"
+                                type="number"
+                                className={inputClasses}
+                                value={blockLength}
+                                onChange={(e) => setBlockLength(e.target.value)}
+                                min="1"
+                                placeholder="e.g., 15"
+                            />
+                        </div>
+                    </div>
+
+                    {/* Error and Message Display */}
+                    {error && (
+                        <div className="p-4 mb-4 text-sm font-medium text-red-800 bg-red-100 rounded-lg shadow-inner" role="alert">
+                            {error}
+                        </div>
+                    )}
+                    {message && (
+                        <div className="p-4 mb-4 text-sm font-medium text-green-800 bg-green-100 rounded-lg shadow-inner" role="status">
+                            {message}
+                        </div>
+                    )}
+
+                    {/* Generate Button */}
+                    <div className="flex justify-center mb-8">
+                        <button
+                            onClick={generateBlocks}
+                            className={buttonPrimaryClasses}
+                        >
+                            Generate Time Blocks
+                        </button>
+                    </div>
+
+                    {/* Output Section */}
+                    <h2 className="text-xl font-bold text-gray-900 mb-4 uppercase tracking-wider">Generated Blocks ({blocks.length})</h2>
+
+                    {blocks.length > 0 && (
+                        <>
+                            <div className="flex flex-col sm:flex-row gap-4 mb-4">
+                                <button onClick={handleCopy} className={buttonSecondaryClasses}>
+                                    Copy to Clipboard
+                                </button>
+                                <button onClick={handleDownload} className={buttonSecondaryClasses}>
+                                    Download (.txt)
+                                </button>
+                            </div>
+                            <div className={outputAreaClasses}>
+                                <pre className="whitespace-pre-wrap text-gray-700">
+                                    {blockTextOutput}
+                                </pre>
+                            </div>
+                        </>
+                    )}
+                     {blocks.length === 0 && !error && (
+                        <div className="p-10 text-center text-gray-400 border-2 border-dashed border-gray-300 rounded-xl">
+                            Click 'Generate Time Blocks' to see the schedule here.
+                        </div>
+                    )}
+
+                    <footer className="mt-8 text-center text-gray-500 text-sm">
+                        © 2024 sudhrsun
+                    </footer>
+                </div>
+            );
+        };
+
+        // Render the component into the root element
+        ReactDOM.createRoot(document.getElementById('root')).render(<JournalBlockGenerator />);
+    </script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+</body>
+</html>
